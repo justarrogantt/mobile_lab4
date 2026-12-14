@@ -1,16 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../models/event.dart';
+import '../state/calendar_cubit.dart';
+import '../state/calendar_state.dart';
 import '../widgets/event_form.dart';
 
-class CalendarScreen extends StatefulWidget {
+class CalendarScreen extends StatelessWidget {
   const CalendarScreen({super.key});
 
-  @override
-  State<CalendarScreen> createState() => _CalendarScreenState();
-}
-
-class _CalendarScreenState extends State<CalendarScreen> {
   static const _months = [
     ('Январь', 'января'),
     ('Февраль', 'февраля'),
@@ -34,41 +32,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
     'суббота',
     'воскресенье',
   ];
-  final _events = [
-    Event(
-      id: '1',
-      title: 'Лабораторная работа',
-      start: DateTime(2026, 11, 5, 9),
-      end: DateTime(2026, 11, 5, 10, 30),
-      category: EventCategory.study,
-    ),
-    Event(
-      id: '2',
-      title: 'Прогулка',
-      start: DateTime(2026, 11, 5, 16),
-      end: DateTime(2026, 11, 5, 17),
-      category: EventCategory.personal,
-    ),
-  ];
-  DateTime _selectedDate = DateUtils.dateOnly(DateTime.now());
-  int _nextEventId = 3;
-
-  void _changeMonth(int offset) {
-    _selectDate(DateTime(_selectedDate.year, _selectedDate.month + offset));
-  }
-
-  void _selectDate(DateTime date) {
-    setState(() => _selectedDate = date);
-  }
-
-  Future<void> _openEventForm([Event? event]) async {
-    final draft =
-        event ??
-        Event(
-          id: '${_nextEventId++}',
-          title: '',
-          start: _selectedDate.copyWith(hour: 9),
-        );
+  Future<void> _openEventForm(BuildContext context, [Event? event]) async {
+    final cubit = context.read<CalendarCubit>();
+    final draft = event ?? cubit.newEvent();
     final saved = await showModalBottomSheet<Event>(
       context: context,
       isScrollControlled: true,
@@ -77,33 +43,25 @@ class _CalendarScreenState extends State<CalendarScreen> {
       backgroundColor: Colors.white,
       builder: (context) => EventForm(event: draft, editing: event != null),
     );
-    if (!mounted || saved == null) return;
-
-    setState(() {
-      if (event == null) {
-        _events.add(saved);
-      } else {
-        _events[_events.indexOf(event)] = saved;
-      }
-      _selectedDate = DateUtils.dateOnly(saved.start);
-    });
+    if (context.mounted && saved != null) cubit.saveEvent(saved);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BlocBuilder<CalendarCubit, CalendarState>(builder: _buildCalendar);
+
+  Widget _buildCalendar(BuildContext context, CalendarState state) {
+    final cubit = context.read<CalendarCubit>();
     final colors = Theme.of(context).colorScheme;
-    final year = _selectedDate.year;
-    final month = _selectedDate.month;
+    final selectedDate = state.selectedDate;
+    final year = selectedDate.year;
+    final month = selectedDate.month;
     final (monthName, monthInDate) = _months[month - 1];
     final firstDayOffset = DateTime(year, month).weekday - DateTime.monday;
     final daysInMonth = DateUtils.getDaysInMonth(year, month);
-    final weekday = _weekdays[_selectedDate.weekday - DateTime.monday];
-    final dayEvents = _events
-        .where((event) => DateUtils.isSameDay(event.start, _selectedDate))
-        .toList();
-    final eventDates = {
-      for (final event in _events) DateUtils.dateOnly(event.start),
-    };
+    final weekday = _weekdays[selectedDate.weekday - DateTime.monday];
+    final dayEvents = state.dayEvents;
+    final eventDates = state.eventDates;
 
     return Scaffold(
       appBar: AppBar(
@@ -112,15 +70,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
-          TextButton(
-            onPressed: () => _selectDate(DateUtils.dateOnly(DateTime.now())),
-            child: const Text('Сегодня'),
-          ),
+          TextButton(onPressed: cubit.goToToday, child: const Text('Сегодня')),
           const SizedBox(width: 12),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openEventForm,
+        onPressed: () => _openEventForm(context),
         backgroundColor: colors.primary,
         foregroundColor: colors.onPrimary,
         icon: const Icon(Icons.add_rounded),
@@ -161,12 +116,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             ),
                           ),
                           IconButton(
-                            onPressed: () => _changeMonth(-1),
+                            onPressed: () => cubit.changeMonth(-1),
                             tooltip: 'Предыдущий месяц',
                             icon: const Icon(Icons.chevron_left_rounded),
                           ),
                           IconButton(
-                            onPressed: () => _changeMonth(1),
+                            onPressed: () => cubit.changeMonth(1),
                             tooltip: 'Следующий месяц',
                             icon: const Icon(Icons.chevron_right_rounded),
                           ),
@@ -219,9 +174,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
                           return _DayCell(
                             day: day,
                             dateLabel: '$day $monthInDate $year',
-                            selected: day == _selectedDate.day,
+                            selected: day == selectedDate.day,
                             hasEvents: eventDates.contains(date),
-                            onTap: () => _selectDate(date),
+                            onTap: () => cubit.selectDate(date),
                           );
                         },
                       ),
@@ -233,7 +188,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${_selectedDate.day} $monthInDate, $weekday',
+                        '${selectedDate.day} $monthInDate, $weekday',
                         style: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w700,
@@ -263,7 +218,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 for (final event in dayEvents)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: _eventCard(event),
+                    child: _eventCard(context, event),
                   ),
               ],
             ),
@@ -273,7 +228,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     );
   }
 
-  Widget _eventCard(Event event) {
+  Widget _eventCard(BuildContext context, Event event) {
     final category = event.category;
     final color = category.color ?? Theme.of(context).colorScheme.primary;
     final localizations = MaterialLocalizations.of(context);
@@ -287,7 +242,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
       borderRadius: BorderRadius.circular(20),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => _openEventForm(event),
+        onTap: () => _openEventForm(context, event),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 18, 4, 18),
           child: Row(
@@ -334,7 +289,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
               ),
               IconButton(
                 tooltip: 'Удалить событие',
-                onPressed: () => setState(() => _events.remove(event)),
+                onPressed: () =>
+                    context.read<CalendarCubit>().deleteEvent(event.id),
                 icon: const Icon(Icons.delete_outline_rounded, size: 20),
               ),
             ],
